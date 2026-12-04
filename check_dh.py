@@ -1,3 +1,5 @@
+import argparse
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -15,9 +17,13 @@ EXE = Path(__file__).with_name("dh.exe" if os.name == "nt" else "dh")
 class Exchange(SUL):
     """Каждый запрос начинается с нового процесса и пустого обмена."""
 
+    def __init__(self, command):
+        super().__init__()
+        self.command = command
+
     def pre(self):
         self.proc = subprocess.Popen(
-            [EXE.resolve()], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             text=True, encoding="utf-8"
         )
 
@@ -58,43 +64,30 @@ def specification():
     return model
 
 
-def check_graph(ref):
-    print("Обход графа переходов")
-    passed = 0
-    total = 0
-    for state in ref.states:
-        for cmd in ALPHABET:
-            # Сначала доходим до состояния, затем проверяем один его переход.
-            word = state.prefix + (cmd,)
-            ref.reset_to_initial()
-            expected = [ref.step(letter) for letter in word]
-            result = subprocess.run(
-                [EXE.resolve()], input="\n".join(word) + "\n",
-                capture_output=True, text=True, encoding="utf-8", timeout=5
-            )
-            target = state.transitions[cmd]
-            print(f"{''.join(word)}: {state.state_id} -- {cmd} --> {target.state_id}")
+def run_suite(ref, command, words, title, verbose=False):
+    failed = []
+    for word in words:
+        ref.reset_to_initial()
+        expected = [ref.step(letter) for letter in word[:-1]]
+        source = ref.current_state.state_id
+        expected.append(ref.step(word[-1]))
+        target = ref.current_state.state_id
+        result = subprocess.run(
+            command, input="\n".join(word) + "\n", capture_output=True,
+            text=True, encoding="utf-8", timeout=5, check=True
+        )
+        matches = result.stdout == "\n".join(expected) + "\n"
+        if not matches:
+            failed.append(word)
+        if verbose or not matches:
+            print(f"{word}: {source} -- {word[-1]} --> {target}")
             print("  Ожидалось:", " | ".join(expected))
             print("  Получено: ", " | ".join(result.stdout.splitlines()))
-            total += 1
-            if result.returncode == 0 and result.stdout == "\n".join(expected) + "\n":
-                passed += 1
-                print("  Совпало")
-            else:
-                print("  Ошибка. Код завершения:", result.returncode)
-    print(f"Обход графа: пройдено {passed} из {total}.")
-    return passed == total
+    print(f"{title}: прошло {len(words) - len(failed)} из {len(words)}.")
+    return failed
 
 
-def main():
-    if not EXE.is_file():
-        raise SystemExit("Сначала соберите dh.c командой из отчёта.")
-
-    ref = specification()
-    if not check_graph(ref):
-        return 1
-
-    system = Exchange()
+def learn_model(system):
     oracle = WMethodEqOracle(ALPHABET, system, max_number_of_states=4)
     learned = run_Lstar(ALPHABET, system, oracle, automaton_type="mealy", print_level=0)
     print("Состояний в восстановленном автомате:", len(learned.states))
@@ -104,21 +97,56 @@ def main():
             target = state.transitions[cmd]
             print(f"{state.state_id} -- {cmd} / {state.output_fun[cmd]} --> {target.state_id}")
 
-    # Проверяем реальную программу по независимому эталону.
-    check = WMethodEqOracle(ALPHABET, system, max_number_of_states=4)
-    word = check.find_cex(ref)
-    # В лекционном покрытии есть ещё ε·s — проверка сразу после сброса.
-    if word is None and system.query(("s",)) != [ref.initial_state.output_fun["s"]]:
-        word = ("s",)
-    if word is not None:
-        print("НЕ СОВПАДАЕТ. Контрпример:", " ".join(word))
-        ref.reset_to_initial()
-        for cmd, actual in zip(word, system.query(word)):
-            print(f"{cmd}: ожидалось «{ref.step(cmd)}», получено «{actual}»")
-        return 1
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--experiment", action="store_true", help="проверить три дефекта")
+    args = parser.parse_args()
+    if not EXE.is_file():
+        raise SystemExit("Сначала соберите dh.c командой из отчёта.")
 
-    print("СОВПАДАЕТ. W-проверка пройдена при границе в четыре состояния.")
-    return 0
+    suites = json.loads(Path(__file__).with_name("tests.json").read_text(encoding="utf-8"))
+    ref = specification()
+    learn_model(Exchange([EXE.resolve()]))
+    versions = [None]
+    if args.experiment:
+        versions.extend(["wrong-key", "lose-b", "repeat-key"])
+
+    ok = True
+    for fault in versions:
+        command = [EXE.resolve()]
+        if fault:
+            command.extend(["--fault", fault])
+        print("\nВерсия:", fault or "исправная")
+        graph = run_suite(ref, command, suites["graph"], "Обход графа", verbose=not fault)
+        w = run_suite(ref, command, suites["w"], "W-тест из файла")
+        system = Exchange(command)
+        oracle = WMethodEqOracle(ALPHABET, system, max_number_of_states=4)
+        witness = oracle.find_cex(ref)
+        if witness is None and system.query(("s",)) != [ref.initial_state.output_fun["s"]]:
+            witness = ("s",)
+        print("W-метод AALpy:", "".join(witness) if witness else "контрпример не найден")
+        if bool(w) != (witness is not None):
+            ok = False
+
+        if args.experiment:
+            control = run_suite(ref, command, suites["control"], "Отдельный контроль")
+            # Для каждой версии сверяем наблюдаемый исход эксперимента с прогнозом.
+            predicted = {
+                None: (False, False, False),
+                "wrong-key": (True, True, True),
+                "lose-b": (False, True, False),
+                "repeat-key": (False, False, True),
+            }
+            if (bool(graph), bool(w), bool(control)) != predicted[fault]:
+                ok = False
+        elif graph or w:
+            ok = False
+
+    if args.experiment:
+        print("Эксперимент подтверждён." if ok else "Исход эксперимента отличается от прогноза.")
+    else:
+        print("СОВПАДАЕТ при границе в четыре состояния." if ok else "НЕ СОВПАДАЕТ.")
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

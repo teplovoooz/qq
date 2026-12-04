@@ -1,0 +1,16 @@
+{
+  "graph": [
+    "a", "b", "k", "s",
+    "aa", "ab", "ak", "as",
+    "ba", "bb", "bk", "bs",
+    "aba", "abb", "abk", "abs"
+  ],
+  "w": [
+    "s",
+    "as", "bs", "ks", "ss",
+    "aas", "abs", "aks", "ass",
+    "bas", "bbs", "bks", "bss",
+    "abas", "abbs", "abks", "abss"
+  ],
+  "control": ["abkk"]
+}
