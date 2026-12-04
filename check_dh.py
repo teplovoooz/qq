@@ -8,12 +8,12 @@ from aalpy.learning_algs import run_Lstar
 from aalpy.oracles import WMethodEqOracle
 
 
-ALPHABET = ["c", "b", "s"]
-EXE = Path(__file__).with_name("vending.exe" if os.name == "nt" else "vending")
+ALPHABET = ["a", "b", "k", "s"]
+EXE = Path(__file__).with_name("dh.exe" if os.name == "nt" else "dh")
 
 
-class Vending(SUL):
-    """Каждый запрос начинается с нового процесса и баланса 0."""
+class Exchange(SUL):
+    """Каждый запрос начинается с нового процесса и пустого обмена."""
 
     def pre(self):
         self.proc = subprocess.Popen(
@@ -26,32 +26,32 @@ class Vending(SUL):
         self.proc.stdin.flush()
         line = self.proc.stdout.readline()
         if not line:
-            raise RuntimeError("vending завершилась до ответа")
+            raise RuntimeError("dh завершилась до ответа")
         return line.rstrip("\n")
 
     def post(self):
         self.proc.stdin.close()
         self.proc.stdout.close()
         if self.proc.wait() != 0:
-            raise RuntimeError("vending завершилась с ошибкой")
+            raise RuntimeError("dh завершилась с ошибкой")
 
 
 def specification():
-    # Столбцы идут в порядке c, b, s. В ячейке — новый баланс и ответ.
-    accepted = "Монета принята"
-    short = "Недостаточно средств"
+    # Столбцы идут в порядке a, b, k, s. Числа рассчитаны вручную.
+    alice = "Алиса передала 8"
+    bob = "Боб передал 19"
     table = {
-        0:  [(10, accepted), (0, short), (0, "Баланс: 0 руб.")],
-        10: [(20, accepted), (10, short), (10, "Баланс: 10 руб.")],
-        20: [(30, accepted), (20, short), (20, "Баланс: 20 руб.")],
-        30: [(30, "Монета возвращена"), (0, "Товар выдан"), (30, "Баланс: 30 руб.")],
+        "0": [("A", alice), ("B", bob), ("0", "Нет обоих значений"), ("0", "Передано: A=0, B=0")],
+        "A": [("A", alice), ("AB", bob), ("A", "Нет значения Боба"), ("A", "Передано: A=8, B=0")],
+        "B": [("AB", alice), ("B", bob), ("B", "Нет значения Алисы"), ("B", "Передано: A=0, B=19")],
+        "AB": [("AB", alice), ("AB", bob), ("AB", "Ключ Алисы: 2, ключ Боба: 2"), ("AB", "Передано: A=8, B=19")],
     }
     states = {q: MealyState(f"q{q}") for q in table}
     for q, row in table.items():
         for cmd, (target, answer) in zip(ALPHABET, row):
             states[q].transitions[cmd] = states[target]
             states[q].output_fun[cmd] = answer
-    model = MealyMachine(states[0], list(states.values()))
+    model = MealyMachine(states["0"], list(states.values()))
     for state in model.states:
         state.prefix = model.get_shortest_path(model.initial_state, state)
     model.characterization_set = [("s",)]
@@ -60,9 +60,9 @@ def specification():
 
 def main():
     if not EXE.is_file():
-        raise SystemExit("Сначала соберите vending.c командой из отчёта.")
+        raise SystemExit("Сначала соберите dh.c командой из отчёта.")
 
-    system = Vending()
+    system = Exchange()
     oracle = WMethodEqOracle(ALPHABET, system, max_number_of_states=4)
     learned = run_Lstar(ALPHABET, system, oracle, automaton_type="mealy", print_level=0)
     print("Состояний в восстановленном автомате:", len(learned.states))
