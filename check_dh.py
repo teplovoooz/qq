@@ -58,9 +58,41 @@ def specification():
     return model
 
 
+def check_graph(ref):
+    print("Обход графа переходов")
+    passed = 0
+    total = 0
+    for state in ref.states:
+        for cmd in ALPHABET:
+            # Сначала доходим до состояния, затем проверяем один его переход.
+            word = state.prefix + (cmd,)
+            ref.reset_to_initial()
+            expected = [ref.step(letter) for letter in word]
+            result = subprocess.run(
+                [EXE.resolve()], input="\n".join(word) + "\n",
+                capture_output=True, text=True, encoding="utf-8", timeout=5
+            )
+            target = state.transitions[cmd]
+            print(f"{''.join(word)}: {state.state_id} -- {cmd} --> {target.state_id}")
+            print("  Ожидалось:", " | ".join(expected))
+            print("  Получено: ", " | ".join(result.stdout.splitlines()))
+            total += 1
+            if result.returncode == 0 and result.stdout == "\n".join(expected) + "\n":
+                passed += 1
+                print("  Совпало")
+            else:
+                print("  Ошибка. Код завершения:", result.returncode)
+    print(f"Обход графа: пройдено {passed} из {total}.")
+    return passed == total
+
+
 def main():
     if not EXE.is_file():
         raise SystemExit("Сначала соберите dh.c командой из отчёта.")
+
+    ref = specification()
+    if not check_graph(ref):
+        return 1
 
     system = Exchange()
     oracle = WMethodEqOracle(ALPHABET, system, max_number_of_states=4)
@@ -73,7 +105,6 @@ def main():
             print(f"{state.state_id} -- {cmd} / {state.output_fun[cmd]} --> {target.state_id}")
 
     # Проверяем реальную программу по независимому эталону.
-    ref = specification()
     check = WMethodEqOracle(ALPHABET, system, max_number_of_states=4)
     word = check.find_cex(ref)
     # В лекционном покрытии есть ещё ε·s — проверка сразу после сброса.
