@@ -8,6 +8,7 @@ from aalpy.automata import MealyMachine, MealyState
 from aalpy.base import SUL
 from aalpy.learning_algs import run_Lstar
 from aalpy.oracles import WMethodEqOracle
+from aalpy.utils import save_automaton_to_file
 
 
 ALPHABET = ["a", "b", "k", "s"]
@@ -90,6 +91,11 @@ def run_suite(ref, command, words, title, verbose=False):
 def learn_model(system):
     oracle = WMethodEqOracle(ALPHABET, system, max_number_of_states=4)
     learned = run_Lstar(ALPHABET, system, oracle, automaton_type="mealy", print_level=0)
+    save_automaton_to_file(
+        learned,
+        Path(__file__).with_name("learned_dh"),
+        file_type="svg",
+    )
     print("Состояний в восстановленном автомате:", len(learned.states))
     print("Начальное состояние:", learned.initial_state.state_id)
     for state in learned.states:
